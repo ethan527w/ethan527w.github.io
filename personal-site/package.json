@@ -1,10 +1,11 @@
 {
-  "name": "ethan-wu-personal-site",
+  "name": "ethan-wu-portfolio",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "check": "node scripts/check.mjs",
-    "dev": "python3 -m http.server 4173 --directory dist --bind 127.0.0.1"
+    "check": "node scripts/check.mjs && node scripts/widgets.test.mjs",
+    "start": "python3 -m http.server 4173 --bind 127.0.0.1 --directory dist",
+    "dev": "python3 -m http.server 4173 --bind 127.0.0.1 --directory dist"
   }
 }

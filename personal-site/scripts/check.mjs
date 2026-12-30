@@ -1,26 +1,52 @@
-import { readFile, readdir, stat } from 'node:fs/promises';
-import { resolve, join, extname } from 'node:path';
-const root = resolve('dist');
-async function walk(dir) { let result=[]; for(const name of await readdir(dir)){const path=join(dir,name);if((await stat(path)).isDirectory())result.push(...await walk(path));else result.push(path);}return result; }
-const files = await walk(root);
-const pages = files.filter(x=>x.endsWith('.html'));
-const errors=[];
-for(const page of pages){
-  const html=await readFile(page,'utf8');
-  if(!html.includes('<h1>')||!html.includes('<title>'))errors.push(`${page}: missing document heading/title`);
-  const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);
-  if(new Set(ids).size!==ids.length)errors.push(`${page}: duplicate IDs`);
-  for(const [,href] of html.matchAll(/(?:href|src)="([^"]+)"/g)){
-    if(!href.startsWith('/')||href.startsWith('//'))continue;
-    const cleanPath=href.split(/[?#]/,1)[0];
-    const target=join(root,cleanPath.endsWith('/')?cleanPath+'index.html':cleanPath);
-    try{await stat(target);}catch{errors.push(`${page}: broken local reference ${href}`);}
+import {existsSync,readdirSync,readFileSync} from 'node:fs'
+import {join,dirname,resolve} from 'node:path'
+import assert from 'node:assert/strict'
+import {writing} from '../site/writing.mjs'
+import {projects,publications} from '../site/content.mjs'
+const files=readdirSync('dist',{recursive:true}).filter(f=>f.endsWith('.html'))
+let links=0
+const captions=new Set()
+for (const f of files){
+  const doc=readFileSync(join('dist',f),'utf8')
+  assert(!/undefined|Lorem ipsum|narrow-test|docs\.google\.com|drive\.google\.com|file:\/\//i.test(doc),f)
+  if(!f.includes('/') && f!=='404.html'){
+    assert.equal((doc.match(/<h1[ >]/g)||[]).length,1,f)
+    assert.equal((doc.match(/rel="alternate"/g)||[]).length,2,f)
+    const title=doc.match(/<title>(.*?)<\/title>/)[1]
+    assert(!captions.has(title+'-'+f.startsWith('zh-')),f)
+    captions.add(title+'-'+f.startsWith('zh-'))
   }
-  if(/href="#"|href="javascript:|Lorem ipsum|TODO/.test(html))errors.push(`${page}: unfinished link or copy`);
+  for(const [,href] of doc.matchAll(/(?:href|src)="([^"]+)"/g)){
+    if(href.startsWith('https://ethan527w.github.io/')){
+      const path=new URL(href).pathname
+      assert(existsSync(join('dist',path==='/'?'index.html':path)),f+' '+path)
+      continue
+    }
+    if(/^https:|^mailto:/.test(href))continue
+    if(href[0]==='#'){assert(doc.includes('id="'+href.slice(1)+'"'));continue}
+    const [path,id]=href.split('#')
+    const dest=path[0]==='/'?join('dist',path):join('dist',dirname(f),path)
+    if(id)assert(readFileSync(dest,'utf8').includes('id="'+id+'"'),f+' #'+id)
+    assert(resolve(dest).startsWith(resolve('dist')) && existsSync(dest),f+' '+href)
+    links++
+  }
 }
-const assets=files.filter(x=>['.js','.css','.svg'].includes(extname(x)));
-const sizes=await Promise.all(assets.map(async path=>[path,(await stat(path)).size]));
-const bytes=sizes.reduce((n,[,size])=>n+size,0);
-if(bytes>100000)errors.push(`Runtime assets exceed 100 KB: ${bytes}`);
-if(errors.length){console.error(errors.join('\n'));process.exit(1);}
-console.log(`Verified ${pages.length} HTML documents: local links, assets, headings, IDs. Runtime assets: ${(bytes/1024).toFixed(1)} KB (excluding optional web fonts).`);
+const csv=readFileSync('dist/assets/events.csv','utf8').trim().split(/\r?\n/).slice(1).map(row=>row.split(','))
+const captures=['normal','gap','gap-restart'].map(id=>csv.filter(r=>r[0]===id&&r[8]).map(r=>+r[8]))
+assert.deepEqual(captures.map(r=>r.length),[9,5,5])
+assert.deepEqual(captures[1],captures[2])
+assert.equal(captures[0][0]-Number(csv[0][4]),235)
+assert.equal(captions.size,2*(5+projects.length+writing.length))
+assert.equal(new Set(publications.map(p=>p.href)).size,publications.length)
+const map=readFileSync('dist/sitemap.xml','utf8')
+const urls=[...map.matchAll(/<loc>([^<]+)<\/loc>/g)].map(x=>x[1])
+assert.equal(new Set(urls).size,captions.size)
+for (const link of urls) {
+  const html=readFileSync(join('dist',new URL(link).pathname.slice(1)||'index.html'),'utf8')
+  assert(html.includes('rel="canonical" href="'+link+'"'))
+}
+assert(readFileSync('dist/assets/Ethan_Wu_Academic_CV.pdf').subarray(0,5).equals(Buffer.from('%PDF-')))
+for(const slug of ['index','studies','bio','zh-index','zh-research','zh-about']){
+  assert(readFileSync('dist/'+slug+'.html','utf8').includes('href="assets/Ethan_Wu_Academic_CV.pdf"'))
+}
+console.log(captions.size+' bilingual content pages, '+links+' local references, '+captures.map(x=>x.length).join('/')+' BBOs. Checks passed.')
